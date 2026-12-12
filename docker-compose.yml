@@ -1,0 +1,60 @@
+# Lancement de CreditSim (base + backend + frontend) :   docker compose up --build
+# Puis ouvrir http://localhost:4200   (API directe : http://localhost:8080, Swagger : http://localhost:8080/swagger-ui.html)
+#
+# Le frontend vit dans un autre dépôt : son image est téléchargée depuis GitHub Container Registry
+# (publiée par la CI/CD du dépôt creditsim-frontend). Définir GHCR_OWNER si le dépôt n'est pas sous ce compte.
+#
+# Développement du backend sans Docker :   docker compose up -d db   puis   ./mvnw spring-boot:run
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: creditsim
+      POSTGRES_USER: ${DB_USER:-creditsim}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-creditsim}
+    ports:
+      # Limité à ta machine (127.0.0.1) ; change DB_PORT si 5432 est déjà utilisé
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-creditsim} -d creditsim"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: .
+    image: creditsim-backend
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/creditsim
+      DB_USER: ${DB_USER:-creditsim}
+      DB_PASSWORD: ${DB_PASSWORD:-creditsim}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-in-production-0123456789}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      # Teste simplement que le port 8080 accepte les connexions
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  frontend:
+    image: ghcr.io/${GHCR_OWNER:-soumaya2005}/creditsim-frontend:${FRONTEND_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-4200}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
