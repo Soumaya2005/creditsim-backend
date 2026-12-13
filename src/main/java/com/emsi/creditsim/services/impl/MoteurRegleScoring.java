@@ -3,7 +3,6 @@ package com.emsi.creditsim.services.impl;
 import com.emsi.creditsim.enums.StatutDemande;
 import com.emsi.creditsim.services.ParametreScoringService;
 import com.emsi.creditsim.services.ResultatScoring;
-import com.emsi.creditsim.services.ScoringService;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -25,11 +24,11 @@ import static com.emsi.creditsim.services.ParametreScoringService.TAUX_BASE;
  *  - pénalité selon le taux d'endettement (charges + mensualité) / revenus ;
  *  - pénalité selon la situation professionnelle ;
  *  - pénalité forte si l'âge est hors des limites.
- * Décision : accord si endettement <= seuil et score >= 70 ; refus si âge hors limites, endettement
+ * Décision (règles seules) : accord si endettement <= seuil et score >= 70 ; refus si âge hors limites, endettement
  * supérieur au seuil + 15 points ou score < 40 ; sinon étude manuelle par un gestionnaire.
  */
 @Service
-public class MoteurRegleScoring implements ScoringService {
+public class MoteurRegleScoring {
 
     private final ParametreScoringService parametres;
 
@@ -37,7 +36,6 @@ public class MoteurRegleScoring implements ScoringService {
         this.parametres = parametres;
     }
 
-    @Override
     public ResultatScoring evaluer(BigDecimal montant, int dureeMois, BigDecimal revenusMensuels,
                                    BigDecimal chargesMensuelles, int age, String situationPro) {
         double seuil = parametres.getDouble(SEUIL_ENDETTEMENT_MAX, 40);
@@ -87,16 +85,19 @@ public class MoteurRegleScoring implements ScoringService {
             libelle = "ÉTUDE MANUELLE";
         }
 
-        BigDecimal taux = null;
-        if (statut != StatutDemande.REFUSEE) {
-            double prime = score >= 80 ? 0 : (score >= 60 ? 1.0 : 2.5);
-            taux = BigDecimal.valueOf(tauxBase + prime).setScale(2, RoundingMode.HALF_UP);
-        }
+        BigDecimal taux = statut == StatutDemande.REFUSEE ? null : tauxPourScore(score);
 
         String motif = "Décision préliminaire automatique : " + libelle + ". Score " + score + "/100 ; "
                 + String.join(" ; ", raisons) + ".";
         BigDecimal tauxEndettement = BigDecimal.valueOf(endettement).setScale(2, RoundingMode.HALF_UP);
         return new ResultatScoring(score, statut, taux, tauxEndettement, motif);
+    }
+
+    /** Taux annuel proposé selon le score : taux de base, majoré de 1 point (score < 80) ou 2,5 points (score < 60). */
+    public BigDecimal tauxPourScore(int score) {
+        double tauxBase = parametres.getDouble(TAUX_BASE, 7.0);
+        double prime = score >= 80 ? 0 : (score >= 60 ? 1.0 : 2.5);
+        return BigDecimal.valueOf(tauxBase + prime).setScale(2, RoundingMode.HALF_UP);
     }
 
     private int penaliteSituation(String situationPro) {

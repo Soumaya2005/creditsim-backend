@@ -34,6 +34,12 @@ services:
       DB_USER: ${DB_USER:-creditsim}
       DB_PASSWORD: ${DB_PASSWORD:-creditsim}
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-in-production-0123456789}
+      # Analyse IA : Ollama installé sur ta machine (voir le profil "ia" plus bas pour Ollama dans Docker).
+      # Sans Ollama, le moteur de règles décide seul.
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     depends_on:
@@ -56,5 +62,15 @@ services:
       backend:
         condition: service_healthy
 
+  # Optionnel : Ollama dans Docker.   docker compose --profile ia up --build   avec OLLAMA_URL=http://ollama:11434
+  # puis, une seule fois :             docker compose exec ollama ollama pull llama3
+  ollama:
+    image: ollama/ollama
+    profiles: ["ia"]
+    restart: unless-stopped
+    volumes:
+      - ollama-data:/root/.ollama
+
 volumes:
   pgdata:
+  ollama-data:

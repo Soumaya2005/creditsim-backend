@@ -29,8 +29,10 @@ public class DemandeService {
         this.notificationService = notificationService;
     }
 
-    /** Enregistre la demande, calcule le score et la décision préliminaire, puis prévient le client. */
-    @Transactional
+    /**
+     * Enregistre la demande, calcule le score et la décision préliminaire (règles + IA), puis prévient le client.
+     * Pas de @Transactional ici : l'appel à l'IA peut durer, on ne garde pas de connexion à la base ouverte pendant ce temps.
+     */
     public DemandeCredit soumettre(Client client, DemandeRequestDTO requete) {
         DemandeCredit demande = new DemandeCredit();
         demande.setClient(client);

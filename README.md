@@ -1,7 +1,7 @@
 # CreditSim - Backend
 
 API REST du simulateur de prêt **CreditSim** (PFA EMSI, encadrant : M. Said Wahid).
-Spring Boot · Java · PostgreSQL · JWT · Docker · GitHub Actions.
+Spring Boot · Java · PostgreSQL · JWT · IA (Ollama) · Docker · GitHub Actions.
 
 Le frontend Angular est dans un autre dépôt (`creditsim-frontend`).
 
@@ -40,7 +40,7 @@ com.emsi.creditsim
 ├── security/      JwtService (génération du jeton)
 ├── controllers/   AuthController, DemandeController, AdminController, SimulationController
 ├── services/      DemandeService, ScoringService, ParametreScoringService, NotificationService, DocumentService
-│   └── impl/      MoteurRegleScoring, NotificationServiceImpl, DocumentServiceImpl, CalculCredit
+│   └── impl/      ScoringHybride, MoteurRegleScoring, OllamaAnalyseService, NotificationServiceImpl, DocumentServiceImpl, CalculCredit
 ├── repositories/  Spring Data JPA
 ├── entities/      Utilisateur, Client, DemandeCredit, ParametreScoring
 ├── enums/         Role, StatutDemande
@@ -67,16 +67,29 @@ Sans jeton valide : **401**. Avec le mauvais rôle : **403**.
 | `/api/gestionnaire/**` | GESTIONNAIRE |
 | `/api/admin/**` | ADMIN |
 
-## Moteur de scoring
+## Scoring : moteur de règles + analyse IA (Ollama)
 
-Mensualité : `M = C·t / (1 − (1 + t)^−n)` avec `t = taux annuel / 12`.
-Taux d'endettement = (charges + mensualité) / revenus.
+Le dossier est évalué en deux temps (`ScoringHybride`).
 
+**1. Moteur de règles** (`MoteurRegleScoring`) : calculs exacts et garde-fous.
+Mensualité `M = C·t / (1 − (1 + t)^−n)` avec `t = taux annuel / 12`, puis taux d'endettement = (charges + mensualité) / revenus.
 - **Accord** : endettement <= seuil (40 % par défaut) et score >= 70.
 - **Refus** : âge hors limites, endettement > seuil + 15 points, ou score < 40.
-- **Étude manuelle** : tous les autres cas, traités par un gestionnaire.
+- **Étude manuelle** : tous les autres cas.
 
-Le seuil d'endettement, le taux de base et les âges limites (table `parametres_scoring`) se modifient par
+**2. Analyse IA** (`OllamaAnalyseService`) : un modèle local servi par [Ollama](https://ollama.com) reçoit le dossier et les
+calculs déjà faits, et rend un score, une décision et une justification en français. On ne lui demande pas d'arithmétique,
+seulement un jugement.
+- Un **refus des règles** n'est jamais rediscuté par l'IA.
+- L'IA **ne peut pas accorder seule** : l'accord exige que les règles ET l'IA soient d'accord, sinon le dossier part en étude manuelle.
+- Score final = moyenne du score des règles et de celui de l'IA ; la justification de l'IA est ajoutée au motif.
+- Si Ollama est éteint, trop lent ou répond mal, **les règles décident seules** et le motif le précise.
+- L'administrateur peut désactiver l'IA avec le paramètre `ia_activee` (1 ou 0).
+
+Installer Ollama : https://ollama.com, puis `ollama pull llama3` (autre modèle : variable `OLLAMA_MODEL`).
+Avec Docker, le backend joint Ollama sur ta machine via `OLLAMA_URL=http://host.docker.internal:11434` (valeur par défaut).
+
+Le seuil d'endettement, le taux de base, les âges limites et `ia_activee` (table `parametres_scoring`) se modifient par
 `PUT /api/admin/parametres/{nom}`. Une décision automatique reste préliminaire : le gestionnaire la valide ou la rejette (avec motif).
 
 ## E-mails

@@ -283,6 +283,17 @@ class ApiIntegrationTests {
                         .contentType(JSON).content("{\"valeur\":\"150\"}"))
                 .andExpect(status().isBadRequest());
 
+        // L'IA ne peut être activée (1) ou désactivée (0) que par ces deux valeurs
+        mvc.perform(put("/api/admin/parametres/ia_activee").header("Authorization", admin)
+                        .contentType(JSON).content("{\"valeur\":\"2\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/admin/parametres/ia_activee").header("Authorization", admin)
+                        .contentType(JSON).content("{\"valeur\":\"0\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(put("/api/admin/parametres/ia_activee").header("Authorization", admin)
+                        .contentType(JSON).content("{\"valeur\":\"1\"}"))
+                .andExpect(status().isOk());
+
         mvc.perform(put("/api/admin/parametres/seuil_endettement_max").header("Authorization", admin)
                         .contentType(JSON).content("{\"valeur\":\"35\"}"))
                 .andExpect(status().isOk())
