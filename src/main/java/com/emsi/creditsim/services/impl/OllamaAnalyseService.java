@@ -32,6 +32,9 @@ public class OllamaAnalyseService implements AnalyseIAService {
 
     private static final Pattern SCORE = Pattern.compile("\"score\"\\s*:\\s*\"?(\\d{1,3})");
     private static final Pattern DECISION = Pattern.compile("\"decision\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Pattern MENSUALITE = Pattern.compile("\"mensualite\"\\s*:\\s*\"?(-?\\d+(?:[.,]\\d+)?)");
+    private static final Pattern ENDETTEMENT = Pattern.compile("\"taux_endettement\"\\s*:\\s*\"?(-?\\d+(?:[.,]\\d+)?)");
+    private static final Pattern TAUX_PROPOSE = Pattern.compile("\"taux_propose\"\\s*:\\s*\"?(-?\\d+(?:[.,]\\d+)?)");
     private static final Pattern JUSTIFICATION = Pattern.compile("\"justification\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     private final RestClient client;
@@ -52,9 +55,9 @@ public class OllamaAnalyseService implements AnalyseIAService {
     @Override
     public Optional<AvisIA> analyser(BigDecimal montant, int dureeMois, BigDecimal revenusMensuels,
                                      BigDecimal chargesMensuelles, int age, String situationPro,
-                                     BigDecimal tauxEndettement) {
+                                     double tauxBase, double seuilEndettement) {
         String prompt = construirePrompt(montant, dureeMois, revenusMensuels, chargesMensuelles, age,
-                situationPro, tauxEndettement);
+                situationPro, tauxBase, seuilEndettement);
         try {
             Map<?, ?> reponse = client.post()
                     .uri(url + "/api/generate")
@@ -78,15 +81,27 @@ public class OllamaAnalyseService implements AnalyseIAService {
     }
 
     static String construirePrompt(BigDecimal montant, int dureeMois, BigDecimal revenus, BigDecimal charges,
-                                   int age, String situationPro, BigDecimal tauxEndettement) {
-        return String.format(Locale.FRANCE,
-                "Tu es un analyste de risque dans une banque marocaine. Évalue cette demande de crédit. "
-                        + "Client de %d ans, situation professionnelle : %s. Revenus mensuels : %.2f DH, charges mensuelles : %.2f DH. "
-                        + "Montant demandé : %.2f DH sur %d mois. Taux d'endettement déjà calculé : %.2f %%. "
-                        + "Donne un score de risque sur 100 (100 = risque très faible), une décision préliminaire "
-                        + "(ACCORD, REFUS ou ETUDE) et une justification de deux phrases en français. "
-                        + "Réponds uniquement avec ce JSON : {\"score\": 85, \"decision\": \"ACCORD\", \"justification\": \"...\"}",
-                age, situationPro, revenus, charges, montant, dureeMois, tauxEndettement);
+                                   int age, String situationPro, double tauxBase, double seuilEndettement) {
+        return String.format(Locale.US,
+                "Tu es un analyste de risque dans une banque marocaine. Évalue cette demande de crédit et fais les calculs toi-même. "
+                        + "Dossier : client de %d ans, situation professionnelle %s, revenus mensuels %.2f DH, charges mensuelles %.2f DH, "
+                        + "montant demandé %.2f DH sur %d mois. "
+                        + "Paramètres de la banque : taux annuel de base %.2f %%, taux d'endettement maximal accepté %.2f %%. "
+                        + "Étapes : 1) choisis un taux annuel proposé (entre le taux de base et le taux de base + 5 points, plus élevé si le risque est plus fort) ; "
+                        + "2) calcule la mensualité avec la formule M = C * t / (1 - (1 + t)^(-n)) où C est le montant, n le nombre de mois et t = taux annuel / 100 / 12 ; "
+                        + "3) calcule le taux d'endettement en pourcentage = (charges mensuelles + mensualité) / revenus mensuels * 100 ; "
+                        + "4) donne un score de risque sur 100 (100 = risque très faible) ; "
+                        + "5) donne une décision : ACCORD, REFUS ou ETUDE (ETUDE si le dossier doit être revu par un gestionnaire). "
+                        + "Réponds uniquement avec ce JSON, avec des nombres sans unité et un point décimal : "
+                        + "{\"taux_propose\": 7.5, \"mensualite\": 1000.00, \"taux_endettement\": 20.5, \"score\": 85, "
+                        + "\"decision\": \"ACCORD\", \"justification\": \"deux phrases en français\"}. "
+                        + "Mets \"taux_propose\": null en cas de REFUS.",
+                age, situationPro, revenus, charges, montant, dureeMois, tauxBase, seuilEndettement);
+    }
+
+    private static BigDecimal nombre(Pattern motif, String texte) {
+        Matcher m = motif.matcher(texte);
+        return m.find() ? new BigDecimal(m.group(1).replace(',', '.')) : null;
     }
 
     /** Extrait score, décision et justification de la réponse du modèle ; vide si le score est absent. */
@@ -113,6 +128,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
         if (j.find()) {
             justification = j.group(1).replace("\\\"", "\"").replace("\\n", " ").trim();
         }
-        return Optional.of(new AvisIA(note, decision, justification));
+        return Optional.of(new AvisIA(note, decision, justification,
+                nombre(MENSUALITE, texte), nombre(ENDETTEMENT, texte), nombre(TAUX_PROPOSE, texte)));
     }
 }

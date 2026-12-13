@@ -67,30 +67,30 @@ Sans jeton valide : **401**. Avec le mauvais rôle : **403**.
 | `/api/gestionnaire/**` | GESTIONNAIRE |
 | `/api/admin/**` | ADMIN |
 
-## Scoring : moteur de règles + analyse IA (Ollama)
+## Scoring piloté par l'IA (Ollama)
 
-Le dossier est évalué en deux temps (`ScoringHybride`).
+Le scoring est fait par un modèle local servi par [Ollama](https://ollama.com) (`OllamaAnalyseService`).
+Le modèle reçoit le dossier (âge, situation, revenus, charges, montant, durée) et les paramètres de la banque
+(taux de base, seuil d'endettement). Il **calcule lui-même** : le taux proposé, la mensualité
+`M = C·t / (1 − (1 + t)^−n)`, le taux d'endettement, le score sur 100 et la décision (accord, refus, étude).
+La justification en français est ajoutée au motif.
 
-**1. Moteur de règles** (`MoteurRegleScoring`) : calculs exacts et garde-fous.
-Mensualité `M = C·t / (1 − (1 + t)^−n)` avec `t = taux annuel / 12`, puis taux d'endettement = (charges + mensualité) / revenus.
-- **Accord** : endettement <= seuil (40 % par défaut) et score >= 70.
-- **Refus** : âge hors limites, endettement > seuil + 15 points, ou score < 40.
-- **Étude manuelle** : tous les autres cas.
+Garde-fous (`ScoringHybride`) :
+- la mensualité annoncée par l'IA est **recalculée par le code** ; si l'écart dépasse 2 %, la valeur exacte est
+  retenue et le motif l'indique (un modèle de langage se trompe parfois en arithmétique) ;
+- le taux d'endettement affiché est toujours recalculé avec la mensualité retenue ;
+- un **âge hors des limites** reste un refus, même si l'IA accorde ;
+- le taux proposé est borné entre le taux de base et le taux de base + 5 points ;
+- la décision est **préliminaire** : le gestionnaire la valide ou la rejette (motif obligatoire pour un rejet).
 
-**2. Analyse IA** (`OllamaAnalyseService`) : un modèle local servi par [Ollama](https://ollama.com) reçoit le dossier et les
-calculs déjà faits, et rend un score, une décision et une justification en français. On ne lui demande pas d'arithmétique,
-seulement un jugement.
-- Un **refus des règles** n'est jamais rediscuté par l'IA.
-- L'IA **ne peut pas accorder seule** : l'accord exige que les règles ET l'IA soient d'accord, sinon le dossier part en étude manuelle.
-- Score final = moyenne du score des règles et de celui de l'IA ; la justification de l'IA est ajoutée au motif.
-- Si Ollama est éteint, trop lent ou répond mal, **les règles décident seules** et le motif le précise.
-- L'administrateur peut désactiver l'IA avec le paramètre `ia_activee` (1 ou 0).
+Si Ollama est éteint, trop lent ou répond mal, ou si l'administrateur met `ia_activee` à 0, le **moteur de règles**
+(`MoteurRegleScoring`, calculs et seuils fixes) décide seul et le motif le précise.
 
 Installer Ollama : https://ollama.com, puis `ollama pull llama3` (autre modèle : variable `OLLAMA_MODEL`).
 Avec Docker, le backend joint Ollama sur ta machine via `OLLAMA_URL=http://host.docker.internal:11434` (valeur par défaut).
 
 Le seuil d'endettement, le taux de base, les âges limites et `ia_activee` (table `parametres_scoring`) se modifient par
-`PUT /api/admin/parametres/{nom}`. Une décision automatique reste préliminaire : le gestionnaire la valide ou la rejette (avec motif).
+`PUT /api/admin/parametres/{nom}`.
 
 ## E-mails
 

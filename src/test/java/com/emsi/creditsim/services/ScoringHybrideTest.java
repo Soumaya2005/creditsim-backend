@@ -20,8 +20,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** Combinaison du moteur de règles et de l'avis de l'IA (l'IA est simulée avec Mockito). */
+/** Scoring piloté par l'IA (simulée avec Mockito) avec vérification de ses calculs. */
 class ScoringHybrideTest {
+
+    // 50 000 DH sur 60 mois à 7 % : mensualité exacte = 990,06 DH
+    private static final BigDecimal MENSUALITE_EXACTE = new BigDecimal("990.06");
 
     private ParametreScoringService parametres;
     private AnalyseIAService ia;
@@ -36,37 +39,69 @@ class ScoringHybrideTest {
         scoring = new ScoringHybride(new MoteurRegleScoring(parametres), ia, parametres);
     }
 
-    private void iaRepond(int score, String decision) {
-        when(ia.analyser(any(), anyInt(), any(), any(), anyInt(), anyString(), any()))
-                .thenReturn(Optional.of(new AvisIA(score, decision, "Profil stable.")));
+    private void iaRepond(AvisIA avis) {
+        when(ia.analyser(any(), anyInt(), any(), any(), anyInt(), anyString(), anyDouble(), anyDouble()))
+                .thenReturn(Optional.of(avis));
     }
 
-    private ResultatScoring bonDossier() {
-        return scoring.evaluer(new BigDecimal("50000"), 60, new BigDecimal("15000"), BigDecimal.ZERO, 35, "CDI");
+    private ResultatScoring evaluer(int age) {
+        return scoring.evaluer(new BigDecimal("50000"), 60, new BigDecimal("15000"), new BigDecimal("2000"), age, "CDI");
     }
 
     @Test
-    void accordQuandLesReglesEtLIAAccordent() {
-        iaRepond(80, "ACCORD");
-        ResultatScoring r = bonDossier();
+    void lIADecideEtSesCalculsCorrectsSontRetenus() {
+        iaRepond(new AvisIA(82, "ACCORD", "Profil stable.", MENSUALITE_EXACTE, new BigDecimal("19.93"), new BigDecimal("7.00")));
+        ResultatScoring r = evaluer(35);
         assertThat(r.statut()).isEqualTo(StatutDemande.ACCEPTEE);
-        assertThat(r.score()).isBetween(85, 92);          // moyenne de ~97 (règles) et 80 (IA)
-        assertThat(r.motif()).contains("Avis de l'IA : ACCORD").contains("Profil stable.");
+        assertThat(r.score()).isEqualTo(82);
+        assertThat(r.tauxPropose()).isEqualByComparingTo("7.00");
+        assertThat(r.tauxEndettement()).isEqualByComparingTo("19.93");
+        assertThat(r.motif()).contains("vérifiée").contains("Profil stable.");
     }
 
     @Test
-    void desaccordEntreReglesEtIAEnvoieEnEtudeManuelle() {
-        iaRepond(30, "REFUS");
-        ResultatScoring r = bonDossier();
-        assertThat(r.statut()).isEqualTo(StatutDemande.EN_ETUDE);
-        assertThat(r.motif()).contains("étude manuelle");
-        assertThat(r.tauxPropose()).isNotNull();
+    void uneMensualiteFausseDeLIAEstCorrigeeParLeCode() {
+        iaRepond(new AvisIA(80, "ACCORD", "Ok.", new BigDecimal("500.00"), new BigDecimal("10.00"), new BigDecimal("7.00")));
+        ResultatScoring r = evaluer(35);
+        assertThat(r.motif()).contains("mensualité corrigée").contains("500,00");
+        // endettement recalculé avec la mensualité exacte : (2000 + 990,06) / 15000
+        assertThat(r.tauxEndettement()).isEqualByComparingTo("19.93");
+    }
+
+    @Test
+    void leTauxProposeParLIAEstBorne() {
+        iaRepond(new AvisIA(70, "ACCORD", "", null, null, new BigDecimal("25.00")));
+        assertThat(evaluer(35).tauxPropose()).isEqualByComparingTo("12.00");   // taux de base 7 + 5 points au maximum
+    }
+
+    @Test
+    void refusDeLIAPasDeTaux() {
+        iaRepond(new AvisIA(30, "REFUS", "Risque élevé.", MENSUALITE_EXACTE, null, null));
+        ResultatScoring r = evaluer(35);
+        assertThat(r.statut()).isEqualTo(StatutDemande.REFUSEE);
+        assertThat(r.tauxPropose()).isNull();
+    }
+
+    @Test
+    void etudeDeLIAEnvoieAuGestionnaire() {
+        iaRepond(new AvisIA(55, "ETUDE", "À revoir.", MENSUALITE_EXACTE, null, new BigDecimal("9.50")));
+        assertThat(evaluer(35).statut()).isEqualTo(StatutDemande.EN_ETUDE);
+    }
+
+    @Test
+    void ageHorsLimitesResteUnRefusMemeSiLIAAccorde() {
+        iaRepond(new AvisIA(90, "ACCORD", "Très bon dossier.", MENSUALITE_EXACTE, null, new BigDecimal("7.00")));
+        ResultatScoring r = evaluer(70);
+        assertThat(r.statut()).isEqualTo(StatutDemande.REFUSEE);
+        assertThat(r.tauxPropose()).isNull();
+        assertThat(r.motif()).contains("hors des limites");
     }
 
     @Test
     void iaIndisponibleLesReglesDecidentSeules() {
-        when(ia.analyser(any(), anyInt(), any(), any(), anyInt(), anyString(), any())).thenReturn(Optional.empty());
-        ResultatScoring r = bonDossier();
+        when(ia.analyser(any(), anyInt(), any(), any(), anyInt(), anyString(), anyDouble(), anyDouble()))
+                .thenReturn(Optional.empty());
+        ResultatScoring r = evaluer(35);
         assertThat(r.statut()).isEqualTo(StatutDemande.ACCEPTEE);
         assertThat(r.motif()).contains("Analyse IA indisponible");
     }
@@ -74,16 +109,8 @@ class ScoringHybrideTest {
     @Test
     void iaDesactiveeParLAdministrateurNEstPasAppelee() {
         when(parametres.getDouble(eq(ParametreScoringService.IA_ACTIVEE), anyDouble())).thenReturn(0.0);
-        ResultatScoring r = bonDossier();
+        ResultatScoring r = evaluer(35);
         assertThat(r.statut()).isEqualTo(StatutDemande.ACCEPTEE);
-        verify(ia, never()).analyser(any(), anyInt(), any(), any(), anyInt(), anyString(), any());
-    }
-
-    @Test
-    void unRefusDesReglesNEstJamaisDiscuteParLIA() {
-        // Âge de 70 ans : refus des règles, l'IA n'est même pas interrogée
-        ResultatScoring r = scoring.evaluer(new BigDecimal("50000"), 60, new BigDecimal("15000"), BigDecimal.ZERO, 70, "CDI");
-        assertThat(r.statut()).isEqualTo(StatutDemande.REFUSEE);
-        verify(ia, never()).analyser(any(), anyInt(), any(), any(), anyInt(), anyString(), any());
+        verify(ia, never()).analyser(any(), anyInt(), any(), any(), anyInt(), anyString(), anyDouble(), anyDouble());
     }
 }

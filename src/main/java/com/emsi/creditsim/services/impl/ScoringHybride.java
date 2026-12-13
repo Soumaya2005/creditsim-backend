@@ -9,22 +9,33 @@ import com.emsi.creditsim.services.ScoringService;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.Locale;
 import java.util.Optional;
 
+import static com.emsi.creditsim.services.ParametreScoringService.AGE_MAX;
+import static com.emsi.creditsim.services.ParametreScoringService.AGE_MIN;
 import static com.emsi.creditsim.services.ParametreScoringService.IA_ACTIVEE;
+import static com.emsi.creditsim.services.ParametreScoringService.SEUIL_ENDETTEMENT_MAX;
+import static com.emsi.creditsim.services.ParametreScoringService.TAUX_BASE;
 
 /**
- * Scoring en deux temps : le moteur de règles (calculs et garde-fous) puis l'avis de l'IA (Ollama).
+ * Scoring piloté par l'IA (Ollama) : c'est le modèle qui calcule la mensualité, le taux d'endettement, le score,
+ * la décision et le taux proposé.
  *
- * Principes :
- *  - un refus décidé par les règles (âge, endettement trop élevé) n'est jamais discuté par l'IA ;
- *  - l'IA ne peut pas accorder à elle seule : l'accord exige que les règles ET l'IA soient d'accord,
- *    sinon le dossier part en étude manuelle chez un gestionnaire ;
- *  - le score final est la moyenne du score des règles et du score de l'IA ;
- *  - si l'IA est désactivée (paramètre ia_activee) ou indisponible, les règles décident seules.
+ * Garde-fous :
+ *  - la mensualité annoncée par l'IA est recalculée par le code avec la formule exacte ; si l'écart dépasse 2 %,
+ *    la valeur exacte est utilisée et le motif le signale (un modèle de langage se trompe parfois en arithmétique) ;
+ *  - le taux d'endettement affiché est toujours celui recalculé avec la mensualité retenue ;
+ *  - un âge hors des limites reste un refus ;
+ *  - le taux proposé est borné entre le taux de base et le taux de base + 5 points ;
+ *  - si l'IA est désactivée (paramètre ia_activee) ou indisponible, le moteur de règles décide seul.
+ * La décision reste préliminaire : le gestionnaire la valide ou la rejette.
  */
 @Service
 public class ScoringHybride implements ScoringService {
+
+    private static final double TOLERANCE_MENSUALITE = 0.02;
 
     private final MoteurRegleScoring regles;
     private final AnalyseIAService ia;
@@ -41,27 +52,70 @@ public class ScoringHybride implements ScoringService {
                                    BigDecimal chargesMensuelles, int age, String situationPro) {
         ResultatScoring base = regles.evaluer(montant, dureeMois, revenusMensuels, chargesMensuelles, age, situationPro);
 
-        if (parametres.getDouble(IA_ACTIVEE, 1) < 1 || base.statut() == StatutDemande.REFUSEE) {
+        if (parametres.getDouble(IA_ACTIVEE, 1) < 1) {
             return base;
         }
 
+        double tauxBase = parametres.getDouble(TAUX_BASE, 7.0);
+        double seuil = parametres.getDouble(SEUIL_ENDETTEMENT_MAX, 40);
         Optional<AvisIA> avis = ia.analyser(montant, dureeMois, revenusMensuels, chargesMensuelles, age,
-                situationPro, base.tauxEndettement());
+                situationPro, tauxBase, seuil);
         if (avis.isEmpty()) {
             return new ResultatScoring(base.score(), base.statut(), base.tauxPropose(), base.tauxEndettement(),
                     base.motif() + " Analyse IA indisponible : décision du moteur de règles seul.");
         }
-
         AvisIA a = avis.get();
-        int score = Math.round((base.score() + a.score()) / 2f);
-        boolean accord = base.statut() == StatutDemande.ACCEPTEE && "ACCORD".equals(a.decision());
-        StatutDemande statut = accord ? StatutDemande.ACCEPTEE : StatutDemande.EN_ETUDE;
 
-        String motif = base.motif() + " Avis de l'IA : " + a.decision() + " (score " + a.score() + "/100)"
-                + (a.justification().isBlank() ? "" : " - " + a.justification())
-                + (statut == StatutDemande.EN_ETUDE && base.statut() == StatutDemande.ACCEPTEE
-                ? " Les règles et l'IA ne concordent pas : étude manuelle." : "")
-                + " Score final : " + score + "/100.";
-        return new ResultatScoring(score, statut, regles.tauxPourScore(score), base.tauxEndettement(), motif);
+        // Décision de l'IA, sauf âge hors limites (règle de la banque, non négociable)
+        int ageMin = (int) parametres.getDouble(AGE_MIN, 21);
+        int ageMax = (int) parametres.getDouble(AGE_MAX, 65);
+        boolean ageHorsLimites = age < ageMin || age > ageMax;
+        StatutDemande statut = switch (a.decision()) {
+            case "ACCORD" -> StatutDemande.ACCEPTEE;
+            case "REFUS" -> StatutDemande.REFUSEE;
+            default -> StatutDemande.EN_ETUDE;
+        };
+        if (ageHorsLimites) {
+            statut = StatutDemande.REFUSEE;
+        }
+
+        // Taux proposé : celui de l'IA, borné ; sinon celui du moteur de règles
+        BigDecimal taux = null;
+        if (statut != StatutDemande.REFUSEE) {
+            double propose = a.tauxPropose() != null ? a.tauxPropose().doubleValue() : regles.tauxPourScore(a.score()).doubleValue();
+            propose = Math.max(tauxBase, Math.min(tauxBase + 5, propose));
+            taux = BigDecimal.valueOf(propose).setScale(2, RoundingMode.HALF_UP);
+        }
+
+        // Vérification de l'arithmétique de l'IA
+        BigDecimal tauxCalcul = taux != null ? taux : BigDecimal.valueOf(tauxBase);
+        BigDecimal exacte = CalculCredit.mensualite(montant, dureeMois, tauxCalcul);
+        BigDecimal mensualite = exacte;
+        String verification;
+        if (a.mensualite() == null) {
+            verification = "mensualité calculée par le code : " + dh(exacte);
+        } else if (ecartRelatif(a.mensualite(), exacte) <= TOLERANCE_MENSUALITE) {
+            mensualite = a.mensualite().setScale(2, RoundingMode.HALF_UP);
+            verification = "mensualité calculée par l'IA : " + dh(mensualite) + " (vérifiée)";
+        } else {
+            verification = "mensualité corrigée : " + dh(exacte) + " (l'IA avait annoncé " + dh(a.mensualite()) + ")";
+        }
+        BigDecimal endettement = chargesMensuelles.add(mensualite)
+                .multiply(BigDecimal.valueOf(100)).divide(revenusMensuels, 2, RoundingMode.HALF_UP);
+
+        String motif = "Décision préliminaire automatique par l'IA : " + a.decision()
+                + ". Score " + a.score() + "/100 ; " + verification
+                + " ; taux d'endettement de " + endettement.toPlainString().replace('.', ',') + " %"
+                + (ageHorsLimites ? " ; âge de " + age + " ans hors des limites autorisées (" + ageMin + " à " + ageMax + " ans)" : "")
+                + "." + (a.justification().isBlank() ? "" : " Analyse de l'IA : " + a.justification());
+        return new ResultatScoring(a.score(), statut, taux, endettement, motif);
+    }
+
+    private static double ecartRelatif(BigDecimal annoncee, BigDecimal exacte) {
+        return annoncee.subtract(exacte).abs().doubleValue() / exacte.doubleValue();
+    }
+
+    private static String dh(BigDecimal valeur) {
+        return String.format(Locale.FRANCE, "%.2f DH", valeur);
     }
 }
