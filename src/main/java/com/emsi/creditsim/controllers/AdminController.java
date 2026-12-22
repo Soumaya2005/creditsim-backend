@@ -2,9 +2,12 @@ package com.emsi.creditsim.controllers;
 
 import com.emsi.creditsim.entities.Client;
 import com.emsi.creditsim.repositories.ClientRepository;
+import com.emsi.creditsim.dtos.AdminDemandeRequest;
+import com.emsi.creditsim.dtos.ClientDto;
 import com.emsi.creditsim.dtos.CreerUtilisateurRequest;
 import com.emsi.creditsim.dtos.DemandeDetailDTO;
 import com.emsi.creditsim.dtos.DemandeRequestDTO;
+import com.emsi.creditsim.dtos.NouveauClientRequest;
 import com.emsi.creditsim.dtos.ParametreScoringDto;
 import com.emsi.creditsim.dtos.ParametreUpdateRequest;
 import com.emsi.creditsim.dtos.ProfilRequest;
@@ -26,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/admin")
@@ -122,44 +126,78 @@ public class AdminController {
     // ---------- Clients (admin) ----------
 
     @GetMapping("/clients")
-    public List<Utilisateur> tousLesClients() {
-        return utilisateurRepository.findAll().stream()
-                .filter(u -> u.getRole() == Role.CLIENT)
-                .toList();
+    public List<ClientDto> tousLesClients() {
+        return clientRepository.findAll().stream().map(ClientDto::from).toList();
+    }
+
+    /** Crée un client (par exemple pour un dossier reçu au guichet). */
+    @PostMapping("/clients")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ClientDto creerClient(@Valid @RequestBody NouveauClientRequest request) {
+        return ClientDto.from(creerClientDepuis(request));
     }
 
     @PutMapping("/clients/{id}")
-    public Utilisateur modifierClient(@PathVariable Long id, @RequestBody ProfilRequest request) {
-        Utilisateur utilisateur = utilisateurRepository.findById(id).orElseThrow();
-        if (utilisateur instanceof Client client) {
-            client.setNom(request.getNom());
-            client.setPrenom(request.getPrenom());
-            client.setTelephone(request.getTelephone());
-            client.setAdresse(request.getAdresse());
-            return clientRepository.save(client);
-        }
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cet utilisateur n'est pas un client.");
+    public ClientDto modifierClient(@PathVariable Long id, @RequestBody ProfilRequest request) {
+        Client client = clientRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Client introuvable."));
+        client.setNom(request.getNom());
+        client.setPrenom(request.getPrenom());
+        client.setTelephone(request.getTelephone());
+        client.setAdresse(request.getAdresse());
+        return ClientDto.from(clientRepository.save(client));
     }
 
-    @PostMapping("/demandes")
-    @ResponseStatus(HttpStatus.CREATED)
-    public DemandeDetailDTO creerDemandeAdmin(@RequestBody DemandeRequestDTO request) {
-        DemandeCredit demande = new DemandeCredit();
-        demande.setMontant(request.montant());
-        demande.setDureeMois(request.dureeMois());
-        demande.setRevenusMensuels(request.revenusMensuels());
-        demande.setChargesMensuelles(request.chargesMensuelles());
-        demande.setSituationPro(request.situationPro());
-        // On associe la demande à un client existant (par exemple le premier client trouvé)
-        // ou on laisse le client_id null si le modèle le permet.
-        // Pour une démo simple, on peut créer une demande sans client (si la colonne est nullable).
-        return DemandeDetailDTO.from(demandeRepository.save(demande));
-    }
-
+    /** Supprime un client et toutes ses demandes de crédit. */
     @DeleteMapping("/clients/{id}")
     public ResponseEntity<Void> supprimerClient(@PathVariable Long id) {
-        utilisateurRepository.deleteById(id);
+        Client client = clientRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Client introuvable."));
+        demandeRepository.deleteAll(demandeRepository.findByClientIdOrderByDateSoumissionDesc(id));
+        clientRepository.delete(client);
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Crée une demande pour un client existant ou pour un nouveau client.
+     * Elle est évaluée comme une demande déposée par le client (score, taux, statut EN_ETUDE).
+     */
+    @PostMapping("/demandes")
+    @ResponseStatus(HttpStatus.CREATED)
+    public DemandeDetailDTO creerDemandeAdmin(@Valid @RequestBody AdminDemandeRequest request) {
+        Client client;
+        if (request.clientId() != null) {
+            client = clientRepository.findById(request.clientId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Client introuvable."));
+        } else if (request.nouveauClient() != null) {
+            client = creerClientDepuis(request.nouveauClient());
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Choisissez un client existant ou renseignez les informations d'un nouveau client.");
+        }
+        return DemandeDetailDTO.from(demandeService.soumettre(client, request.demande()));
+    }
+
+    private Client creerClientDepuis(NouveauClientRequest r) {
+        if (utilisateurRepository.existsByEmail(r.email())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Cet email est déjà utilisé.");
+        }
+        if (clientRepository.existsByCin(r.cin())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ce CIN est déjà enregistré.");
+        }
+        Client client = new Client();
+        client.setNom(r.nom());
+        client.setPrenom(r.prenom());
+        client.setEmail(r.email());
+        // Sans mot de passe fourni, on met un secret aléatoire : le compte existe mais personne ne peut s'y connecter.
+        String motDePasse = (r.motDePasse() == null || r.motDePasse().isBlank()) ? UUID.randomUUID().toString() : r.motDePasse();
+        client.setMotDePasse(passwordEncoder.encode(motDePasse));
+        client.setRole(Role.CLIENT);
+        client.setCin(r.cin());
+        client.setTelephone(r.telephone());
+        client.setAdresse(r.adresse());
+        client.setDateNaissance(r.dateNaissance());
+        return clientRepository.save(client);
     }
 
     // ---------- Paramètres ----------

@@ -72,6 +72,56 @@ public class DocumentServiceImpl implements DocumentService {
         return sortie.toByteArray();
     }
 
+    @Override
+    public byte[] genererRecapitulatifClient(DemandeCredit d) {
+        Client c = d.getClient();
+        ByteArrayOutputStream sortie = new ByteArrayOutputStream();
+        Document document = new Document(PageSize.A4, 40, 40, 50, 50);
+        try {
+            PdfWriter.getInstance(document, sortie);
+            document.open();
+
+            Font titre = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 18);
+            Font sousTitre = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 13);
+            document.add(new Paragraph("CreditSim - Récapitulatif de votre demande n°" + d.getId(), titre));
+            document.add(new Paragraph(" "));
+
+            document.add(new Paragraph("Demandeur", sousTitre));
+            document.add(tableau(
+                    "Nom et prénom", c.getNom() + " " + c.getPrenom(),
+                    "E-mail", c.getEmail(),
+                    "Téléphone", c.getTelephone()));
+            document.add(new Paragraph(" "));
+
+            document.add(new Paragraph("Votre demande", sousTitre));
+            document.add(tableau(
+                    "Montant", d.getMontant() + " DH",
+                    "Durée", d.getDureeMois() + " mois",
+                    "Revenus mensuels", d.getRevenusMensuels() + " DH",
+                    "Charges mensuelles", d.getChargesMensuelles() + " DH",
+                    "Situation professionnelle", d.getSituationPro(),
+                    "Date de dépôt", String.valueOf(d.getDateSoumission())));
+            document.add(new Paragraph(" "));
+
+            document.add(new Paragraph("Résultat", sousTitre));
+            String mensualite = d.getTauxPropose() == null ? "-"
+                    : CalculCredit.mensualite(d.getMontant(), d.getDureeMois(), d.getTauxPropose()) + " DH";
+            document.add(tableau(
+                    "Statut", String.valueOf(d.getStatut()),
+                    "Score de risque", d.getScoreRisque() == null ? "-" : d.getScoreRisque() + "/100",
+                    "Taux annuel proposé", d.getTauxPropose() == null ? "-" : d.getTauxPropose() + " %",
+                    "Mensualité", mensualite,
+                    "Motif", d.getMotifDecision() == null ? "-" : d.getMotifDecision()));
+        } catch (DocumentException e) {
+            throw new IllegalStateException("Impossible de générer le PDF", e);
+        } finally {
+            if (document.isOpen()) {
+                document.close();
+            }
+        }
+        return sortie.toByteArray();
+    }
+
     /** Tableau à deux colonnes (libellé, valeur) construit à partir d'une liste de paires. */
     private PdfPTable tableau(String... paires) {
         PdfPTable table = new PdfPTable(2);

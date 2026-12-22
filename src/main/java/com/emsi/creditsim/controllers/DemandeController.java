@@ -74,6 +74,20 @@ public class DemandeController {
         return DemandeResponseDTO.from(demande);
     }
 
+    /** Récapitulatif PDF d'une des demandes du client connecté (sans la note interne). */
+    @GetMapping("/client/demandes/{id}/pdf")
+    public ResponseEntity<byte[]> recapitulatifPdf(@PathVariable Long id, Authentication auth) {
+        Client client = clientConnecte(auth);
+        DemandeCredit demande = demandeService.trouver(id);
+        if (!demande.getClient().getId().equals(client.getId())) {
+            throw new ResourceNotFoundException("Demande introuvable.");
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"demande-" + id + ".pdf\"")
+                .contentType(MediaType.APPLICATION_PDF)
+                .body(documentService.genererRecapitulatifClient(demande));
+    }
+
     /** Supprimer une demande (uniquement si EN_ETUDE et appartient au client connecté). */
     @DeleteMapping("/client/demandes/{id}")
     public ResponseEntity<Void> supprimerDemande(@PathVariable Long id, Authentication auth) {

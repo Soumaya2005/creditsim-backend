@@ -58,7 +58,7 @@ class ApiIntegrationTests {
         String corps = mvc.perform(post("/api/client/demandes").header("Authorization", jeton)
                         .contentType(JSON).content(DEMANDE_BON_DOSSIER))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.statut").value("ACCEPTEE"))
+                .andExpect(jsonPath("$.statut").value("EN_ETUDE"))
                 .andExpect(jsonPath("$.scoreRisque").exists())
                 .andExpect(jsonPath("$.tauxPropose").exists())
                 .andExpect(jsonPath("$.mensualite").exists())
