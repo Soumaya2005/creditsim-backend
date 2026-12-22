@@ -5,11 +5,14 @@ import com.emsi.creditsim.dtos.DecisionRequest;
 import com.emsi.creditsim.dtos.DemandeDetailDTO;
 import com.emsi.creditsim.dtos.DemandeRequestDTO;
 import com.emsi.creditsim.dtos.DemandeResponseDTO;
+import com.emsi.creditsim.dtos.ProfilRequest;
 import com.emsi.creditsim.entities.Client;
 import com.emsi.creditsim.entities.DemandeCredit;
 import com.emsi.creditsim.entities.Utilisateur;
+import com.emsi.creditsim.enums.StatutDemande;
 import com.emsi.creditsim.exceptions.ResourceNotFoundException;
 import com.emsi.creditsim.repositories.ClientRepository;
+import com.emsi.creditsim.repositories.DemandeCreditRepository;
 import com.emsi.creditsim.repositories.UtilisateurRepository;
 import com.emsi.creditsim.services.DemandeService;
 import com.emsi.creditsim.services.DocumentService;
@@ -32,13 +35,16 @@ public class DemandeController {
     private final DocumentService documentService;
     private final ClientRepository clientRepository;
     private final UtilisateurRepository utilisateurRepository;
+    private final DemandeCreditRepository demandeRepository; // ajouté pour suppression
 
     public DemandeController(DemandeService demandeService, DocumentService documentService,
-                             ClientRepository clientRepository, UtilisateurRepository utilisateurRepository) {
+                             ClientRepository clientRepository, UtilisateurRepository utilisateurRepository,
+                             DemandeCreditRepository demandeRepository) {
         this.demandeService = demandeService;
         this.documentService = documentService;
         this.clientRepository = clientRepository;
         this.utilisateurRepository = utilisateurRepository;
+        this.demandeRepository = demandeRepository;
     }
 
     // ---------- Espace client ----------
@@ -63,10 +69,37 @@ public class DemandeController {
         Client client = clientConnecte(auth);
         DemandeCredit demande = demandeService.trouver(id);
         if (!demande.getClient().getId().equals(client.getId())) {
-            // Pas d'accès aux demandes des autres : on répond comme si elle n'existait pas
             throw new ResourceNotFoundException("Demande introuvable.");
         }
         return DemandeResponseDTO.from(demande);
+    }
+
+    /** Supprimer une demande (uniquement si EN_ETUDE et appartient au client connecté). */
+    @DeleteMapping("/client/demandes/{id}")
+    public ResponseEntity<Void> supprimerDemande(@PathVariable Long id, Authentication auth) {
+        Client client = clientConnecte(auth);
+        DemandeCredit demande = demandeService.trouver(id);
+        if (!demande.getClient().getId().equals(client.getId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (demande.getStatut() != StatutDemande.EN_ETUDE) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).build();
+        }
+        demandeRepository.delete(demande);
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Modifier le profil du client connecté. */
+    @PutMapping("/client/profil")
+    public ResponseEntity<Client> modifierProfil(@RequestBody ProfilRequest request, Authentication auth) {
+        Client client = clientConnecte(auth);
+        // Champs hérités de Utilisateur
+        client.setNom(request.getNom());
+        client.setPrenom(request.getPrenom());
+        // Champs spécifiques à Client
+        client.setTelephone(request.getTelephone());
+        client.setAdresse(request.getAdresse());
+        return ResponseEntity.ok(clientRepository.save(client));
     }
 
     // ---------- Espace gestionnaire ----------

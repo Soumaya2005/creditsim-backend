@@ -65,8 +65,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // /error : sans cela, les erreurs (409, 404...) levées par les contrôleurs deviendraient des 401
                         .requestMatchers("/api/auth/register", "/api/auth/login", "/error").permitAll()
-                        // Espace public : simulation de prêt, documentation Swagger
+                        // Espace public : simulation de prêt, documentation Swagger, assistant IA
                         .requestMatchers("/api/public/**", "/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
+                        .requestMatchers("/api/assistant/**").hasRole("CLIENT")
                         .requestMatchers("/api/client/**").hasRole("CLIENT")
                         .requestMatchers("/api/gestionnaire/**").hasRole("GESTIONNAIRE")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

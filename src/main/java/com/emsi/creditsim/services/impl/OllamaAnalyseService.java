@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
@@ -18,13 +19,6 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Interroge un modèle local servi par Ollama (POST /api/generate).
- * Les calculs (mensualité, taux d'endettement) sont faits par le code puis fournis au modèle : on lui demande
- * un jugement (score, décision, justification), pas de l'arithmétique.
- * Toute erreur (Ollama éteint, délai dépassé, réponse inexploitable) donne un résultat vide : la demande
- * est alors traitée par le moteur de règles seul.
- */
 @Service
 public class OllamaAnalyseService implements AnalyseIAService {
 
@@ -40,18 +34,45 @@ public class OllamaAnalyseService implements AnalyseIAService {
     private final RestClient client;
     private final String url;
     private final String modele;
+    private final String modeleAssistant;
 
-    public OllamaAnalyseService(@Value("${ollama.url:http://localhost:11434}") String url,
-                                @Value("${ollama.model:llama3}") String modele,
-                                @Value("${ollama.timeout-seconds:90}") long delaiSecondes) {
+    public OllamaAnalyseService(
+            @Value("${ollama.url:http://localhost:11434}") String url,
+            // Scoring : llama3:latest (qualité, raisonnement)
+            @Value("${ollama.model:llama3:latest}") String modele,
+            // Assistant : qwen2.5:1.5b (léger, rapide)
+            @Value("${ollama.model.assistant:qwen2.5:1.5b}") String modeleAssistant,
+            @Value("${ollama.timeout-seconds:90}") long delaiSecondes) {
         this.url = url;
         this.modele = modele;
+        this.modeleAssistant = modeleAssistant;
         SimpleClientHttpRequestFactory fabrique = new SimpleClientHttpRequestFactory();
         fabrique.setConnectTimeout(Duration.ofSeconds(3));
-        fabrique.setReadTimeout(Duration.ofSeconds(delaiSecondes));
+        fabrique.setReadTimeout(Duration.ofSeconds(Math.max(delaiSecondes, 240)));
         this.client = RestClient.builder().requestFactory(fabrique).build();
     }
 
+    // ========== MÉTHODE POUR L'ASSISTANT (utilise modeleAssistant = qwen2.5:1.5b) ==========
+    public String callOllama(String prompt) {
+        try {
+            Map<?, ?> reponse = client.post()
+                    .uri(url + "/api/generate")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("model", modeleAssistant, "prompt", prompt, "stream", false))
+                    .retrieve()
+                    .body(Map.class);
+            if (reponse == null) {
+                return "Je n'ai pas pu obtenir de réponse.";
+            }
+            Object texte = reponse.get("response");
+            return texte != null ? texte.toString().trim() : "Réponse vide.";
+        } catch (Exception e) {
+            log.warn("Assistant IA indisponible : {}", e.getMessage());
+            return "Désolé, l'assistant IA est momentanément indisponible. Veuillez réessayer plus tard.";
+        }
+    }
+
+    // ========== MÉTHODE POUR LE SCORING (utilise modele = llama3:latest) ==========
     @Override
     public Optional<AvisIA> analyser(BigDecimal montant, int dureeMois, BigDecimal revenusMensuels,
                                      BigDecimal chargesMensuelles, int age, String situationPro,
@@ -59,25 +80,36 @@ public class OllamaAnalyseService implements AnalyseIAService {
         String prompt = construirePrompt(montant, dureeMois, revenusMensuels, chargesMensuelles, age,
                 situationPro, tauxBase, seuilEndettement);
         try {
-            Map<?, ?> reponse = client.post()
+            return client.post()
                     .uri(url + "/api/generate")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("model", modele, "prompt", prompt, "stream", false, "format", "json"))
-                    .retrieve()
-                    .body(Map.class);
-            Object texte = reponse == null ? null : reponse.get("response");
-            if (texte == null) {
-                return Optional.empty();
-            }
-            Optional<AvisIA> avis = lireAvis(texte.toString());
-            if (avis.isEmpty()) {
-                log.warn("Réponse d'Ollama inexploitable : {}", texte);
-            }
-            return avis;
+                    .exchange((request, response) -> {
+                        String body = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
+                        if (body.isBlank()) {
+                            log.warn("Réponse d'Ollama vide (status: {})", response.getStatusCode());
+                            return Optional.<AvisIA>empty();
+                        }
+                        String jsonInterne = extraireReponse(body);
+                        Optional<AvisIA> avis = lireAvis(jsonInterne);
+                        if (avis.isEmpty()) {
+                            log.warn("Réponse d'Ollama inexploitable : {}", body);
+                        }
+                        return avis;
+                    });
         } catch (Exception e) {
             log.warn("Analyse IA indisponible ({}) : le moteur de règles décide seul.", e.getMessage());
             return Optional.empty();
         }
+    }
+
+    private static String extraireReponse(String body) {
+        Pattern p = Pattern.compile("\"response\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+        Matcher m = p.matcher(body);
+        if (m.find()) {
+            return m.group(1).replace("\\\"", "\"").replace("\\n", " ").trim();
+        }
+        return body;
     }
 
     static String construirePrompt(BigDecimal montant, int dureeMois, BigDecimal revenus, BigDecimal charges,
@@ -104,7 +136,6 @@ public class OllamaAnalyseService implements AnalyseIAService {
         return m.find() ? new BigDecimal(m.group(1).replace(',', '.')) : null;
     }
 
-    /** Extrait score, décision et justification de la réponse du modèle ; vide si le score est absent. */
     static Optional<AvisIA> lireAvis(String texte) {
         Matcher score = SCORE.matcher(texte);
         if (!score.find()) {

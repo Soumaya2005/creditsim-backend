@@ -1,11 +1,3 @@
-# Lancement de CreditSim (base + backend + frontend) :   docker compose up --build
-# Puis ouvrir http://localhost:4200   (API directe : http://localhost:8080, Swagger : http://localhost:8080/swagger-ui.html)
-#
-# Le frontend vit dans un autre dépôt : son image est téléchargée depuis GitHub Container Registry
-# (publiée par la CI/CD du dépôt creditsim-frontend). Définir GHCR_OWNER si le dépôt n'est pas sous ce compte.
-#
-# Développement du backend sans Docker :   docker compose up -d db   puis   ./mvnw spring-boot:run
-
 services:
   db:
     image: postgres:17-alpine
@@ -15,7 +7,6 @@ services:
       POSTGRES_USER: ${DB_USER:-creditsim}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-creditsim}
     ports:
-      # Limité à ta machine (127.0.0.1) ; change DB_PORT si 5432 est déjà utilisé
       - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -34,10 +25,9 @@ services:
       DB_USER: ${DB_USER:-creditsim}
       DB_PASSWORD: ${DB_PASSWORD:-creditsim}
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-in-production-0123456789}
-      # Analyse IA : Ollama installé sur ta machine (voir le profil "ia" plus bas pour Ollama dans Docker).
-      # Sans Ollama, le moteur de règles décide seul.
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: llama3.2:3b
+      OLLAMA_MODEL_ASSISTANT: qwen2.5:1.5b
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -46,7 +36,6 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      # Teste simplement que le port 8080 accepte les connexions
       test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080' || exit 1"]
       interval: 10s
       timeout: 5s
@@ -54,7 +43,9 @@ services:
       start_period: 30s
 
   frontend:
-    image: ghcr.io/${GHCR_OWNER:-soumaya2005}/creditsim-frontend:${FRONTEND_TAG:-latest}
+    # Utilise le code local du frontend (avec l'assistant) et le construit
+    build: C:/Users/dell/Desktop/creditsim-frontend
+    image: creditsim-frontend:local
     restart: unless-stopped
     ports:
       - "${FRONTEND_PORT:-4200}:80"
@@ -62,15 +53,19 @@ services:
       backend:
         condition: service_healthy
 
-  # Optionnel : Ollama dans Docker.   docker compose --profile ia up --build   avec OLLAMA_URL=http://ollama:11434
-  # puis, une seule fois :             docker compose exec ollama ollama pull llama3
   ollama:
     image: ollama/ollama
     profiles: ["ia"]
     restart: unless-stopped
+    environment:
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_KV_CACHE_TYPE=q8_0
+      - OLLAMA_FLASH_ATTENTION=1
     volumes:
       - ollama-data:/root/.ollama
-
+    ports:
+      - "11434:11434"
 volumes:
   pgdata:
   ollama-data:

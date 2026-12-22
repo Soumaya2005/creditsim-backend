@@ -31,7 +31,7 @@ public class DemandeService {
 
     /**
      * Enregistre la demande, calcule le score et la décision préliminaire (règles + IA), puis prévient le client.
-     * Pas de @Transactional ici : l'appel à l'IA peut durer, on ne garde pas de connexion à la base ouverte pendant ce temps.
+     * La demande est toujours mise en statut EN_ETUDE : seul le gestionnaire pourra la valider ou la rejeter.
      */
     public DemandeCredit soumettre(Client client, DemandeRequestDTO requete) {
         DemandeCredit demande = new DemandeCredit();
@@ -46,7 +46,8 @@ public class DemandeService {
                 requete.revenusMensuels(), requete.chargesMensuelles(), client.getAge(), requete.situationPro());
         demande.setScoreRisque(resultat.score());
         demande.setTauxPropose(resultat.tauxPropose());
-        demande.setStatut(resultat.statut());
+        // On force le statut à EN_ETUDE : la décision finale appartient au gestionnaire.
+        demande.setStatut(StatutDemande.EN_ETUDE);
         demande.setMotifDecision(resultat.motif());
 
         DemandeCredit enregistree = demandeRepository.save(demande);
