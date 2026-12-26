@@ -47,7 +47,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
             @Value("${ollama.model:llama3.2:3b}") String modele,
             // Assistant : qwen2.5:1.5b (léger, rapide)
             @Value("${ollama.model.assistant:qwen2.5:1.5b}") String modeleAssistant,
-            @Value("${ollama.timeout-seconds:90}") long delaiSecondes) {
+            @Value("${ollama.timeout-seconds:45}") long delaiSecondes) {
         this.url = url;
         this.modele = modele;
         this.modeleAssistant = modeleAssistant;
@@ -61,8 +61,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
     @EventListener(ApplicationReadyEvent.class)
     public void prechauffer() {
         Thread fil = new Thread(() -> {
-            // Seul le modèle de scoring est préchauffé : avec OLLAMA_MAX_LOADED_MODELS=1, charger aussi l'assistant le ferait sortir.
-            for (String nom : new String[] {modele}) {
+            for (String nom : new String[] {modele, modeleAssistant}) {
                 try {
                     client.post()
                             .uri(url + "/api/generate")
@@ -112,7 +111,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("model", modele, "prompt", prompt, "stream", false, "format", "json",
                             "keep_alive", KEEP_ALIVE,
-                            "options", Map.of("temperature", 0.1, "num_predict", 160)))
+                            "options", Map.of("temperature", 0.1, "num_predict", 160, "num_ctx", 1024)))
                     .exchange((request, response) -> {
                         String body = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
                         if (body.isBlank()) {
@@ -153,8 +152,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
                         + "score de risque sur 100 (100 = risque très faible), "
                         + "decision (ACCORD, REFUS ou ETUDE) et justification (une phrase courte en français). "
                         + "Réponds uniquement par ce JSON : "
-                        + "{\"taux_propose\": <nombre>, \"score\": <entier de 0 à 100>, \"decision\": \"ACCORD\" ou \"REFUS\" ou \"ETUDE\", "
-                        + "\"justification\": \"<une phrase>\"}. "
+                        + "{\"taux_propose\": 7.5, \"score\": 85, \"decision\": \"ACCORD\", \"justification\": \"...\"}. "
                         + "taux_propose vaut null en cas de REFUS.",
                 age, situationPro, revenus, charges, montant, dureeMois, tauxBase, seuilEndettement);
     }
