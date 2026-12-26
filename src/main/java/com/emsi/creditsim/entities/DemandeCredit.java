@@ -63,6 +63,10 @@ public class DemandeCredit {
     @Column(name = "commentaire_interne", columnDefinition = "TEXT")
     private String commentaireInterne;
 
+    /** Vrai tant que l'IA analyse la demande (le client voit alors la page « analyse en cours »). */
+    @Column(name = "analyse_en_cours", nullable = false, columnDefinition = "boolean default false")
+    private boolean analyseEnCours = false;
+
     @Column(name = "date_soumission", updatable = false)
     private LocalDateTime dateSoumission = LocalDateTime.now();
 }

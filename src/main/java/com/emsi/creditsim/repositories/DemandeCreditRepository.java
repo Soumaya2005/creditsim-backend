@@ -11,6 +11,8 @@ public interface DemandeCreditRepository extends JpaRepository<DemandeCredit, Lo
 
     List<DemandeCredit> findAllByOrderByDateSoumissionDesc();
 
+    List<DemandeCredit> findByAnalyseEnCoursTrue();
+
     boolean existsByClientId(Long clientId);
 
     boolean existsByGestionnaireId(Long gestionnaireId);

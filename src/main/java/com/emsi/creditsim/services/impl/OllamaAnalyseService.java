@@ -7,6 +7,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
@@ -24,6 +26,9 @@ public class OllamaAnalyseService implements AnalyseIAService {
 
     private static final Logger log = LoggerFactory.getLogger(OllamaAnalyseService.class);
 
+    /** Le modèle reste chargé en mémoire entre deux demandes : plus d'attente de chargement à chaque fois. */
+    private static final String KEEP_ALIVE = "30m";
+
     private static final Pattern SCORE = Pattern.compile("\"score\"\\s*:\\s*\"?(\\d{1,3})");
     private static final Pattern DECISION = Pattern.compile("\"decision\"\\s*:\\s*\"([^\"]*)\"");
     private static final Pattern MENSUALITE = Pattern.compile("\"mensualite\"\\s*:\\s*\"?(-?\\d+(?:[.,]\\d+)?)");
@@ -38,18 +43,39 @@ public class OllamaAnalyseService implements AnalyseIAService {
 
     public OllamaAnalyseService(
             @Value("${ollama.url:http://localhost:11434}") String url,
-            // Scoring : llama3:latest (qualité, raisonnement)
-            @Value("${ollama.model:llama3:latest}") String modele,
+            // Scoring : llama3.2:3b (bon compromis qualité / vitesse)
+            @Value("${ollama.model:llama3.2:3b}") String modele,
             // Assistant : qwen2.5:1.5b (léger, rapide)
             @Value("${ollama.model.assistant:qwen2.5:1.5b}") String modeleAssistant,
-            @Value("${ollama.timeout-seconds:90}") long delaiSecondes) {
+            @Value("${ollama.timeout-seconds:45}") long delaiSecondes) {
         this.url = url;
         this.modele = modele;
         this.modeleAssistant = modeleAssistant;
         SimpleClientHttpRequestFactory fabrique = new SimpleClientHttpRequestFactory();
         fabrique.setConnectTimeout(Duration.ofSeconds(3));
-        fabrique.setReadTimeout(Duration.ofSeconds(Math.max(delaiSecondes, 240)));
+        fabrique.setReadTimeout(Duration.ofSeconds(Math.max(delaiSecondes, 5)));
         this.client = RestClient.builder().requestFactory(fabrique).build();
+    }
+
+    /** Charge les modèles en mémoire dès le démarrage, pour que la première demande soit déjà rapide. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void prechauffer() {
+        Thread fil = new Thread(() -> {
+            for (String nom : new String[] {modele, modeleAssistant}) {
+                try {
+                    client.post()
+                            .uri(url + "/api/generate")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .body(Map.of("model", nom, "keep_alive", KEEP_ALIVE))
+                            .retrieve()
+                            .toBodilessEntity();
+                } catch (Exception e) {
+                    log.info("Préchauffage d'Ollama ignoré pour {} ({})", nom, e.getMessage());
+                }
+            }
+        }, "ollama-prechauffage");
+        fil.setDaemon(true);
+        fil.start();
     }
 
     // ========== MÉTHODE POUR L'ASSISTANT (utilise modeleAssistant = qwen2.5:1.5b) ==========
@@ -58,7 +84,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
             Map<?, ?> reponse = client.post()
                     .uri(url + "/api/generate")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("model", modeleAssistant, "prompt", prompt, "stream", false))
+                    .body(Map.of("model", modeleAssistant, "prompt", prompt, "stream", false, "keep_alive", KEEP_ALIVE))
                     .retrieve()
                     .body(Map.class);
             if (reponse == null) {
@@ -83,7 +109,9 @@ public class OllamaAnalyseService implements AnalyseIAService {
             return client.post()
                     .uri(url + "/api/generate")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("model", modele, "prompt", prompt, "stream", false, "format", "json"))
+                    .body(Map.of("model", modele, "prompt", prompt, "stream", false, "format", "json",
+                            "keep_alive", KEEP_ALIVE,
+                            "options", Map.of("temperature", 0.1, "num_predict", 160, "num_ctx", 1024)))
                     .exchange((request, response) -> {
                         String body = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8);
                         if (body.isBlank()) {
@@ -114,20 +142,18 @@ public class OllamaAnalyseService implements AnalyseIAService {
 
     static String construirePrompt(BigDecimal montant, int dureeMois, BigDecimal revenus, BigDecimal charges,
                                    int age, String situationPro, double tauxBase, double seuilEndettement) {
+        // Prompt court : le code calcule lui-même la mensualité et le taux d'endettement, l'IA n'a donc à donner
+        // que le taux, le score, la décision et une phrase. Moins de texte à lire et à écrire = réponse bien plus rapide.
         return String.format(Locale.US,
-                "Tu es un analyste de risque dans une banque marocaine. Évalue cette demande de crédit et fais les calculs toi-même. "
-                        + "Dossier : client de %d ans, situation professionnelle %s, revenus mensuels %.2f DH, charges mensuelles %.2f DH, "
-                        + "montant demandé %.2f DH sur %d mois. "
-                        + "Paramètres de la banque : taux annuel de base %.2f %%, taux d'endettement maximal accepté %.2f %%. "
-                        + "Étapes : 1) choisis un taux annuel proposé (entre le taux de base et le taux de base + 5 points, plus élevé si le risque est plus fort) ; "
-                        + "2) calcule la mensualité avec la formule M = C * t / (1 - (1 + t)^(-n)) où C est le montant, n le nombre de mois et t = taux annuel / 100 / 12 ; "
-                        + "3) calcule le taux d'endettement en pourcentage = (charges mensuelles + mensualité) / revenus mensuels * 100 ; "
-                        + "4) donne un score de risque sur 100 (100 = risque très faible) ; "
-                        + "5) donne une décision : ACCORD, REFUS ou ETUDE (ETUDE si le dossier doit être revu par un gestionnaire). "
-                        + "Réponds uniquement avec ce JSON, avec des nombres sans unité et un point décimal : "
-                        + "{\"taux_propose\": 7.5, \"mensualite\": 1000.00, \"taux_endettement\": 20.5, \"score\": 85, "
-                        + "\"decision\": \"ACCORD\", \"justification\": \"deux phrases en français\"}. "
-                        + "Mets \"taux_propose\": null en cas de REFUS.",
+                "Analyste de risque d'une banque marocaine. Dossier : client de %d ans, situation %s, "
+                        + "revenus %.2f DH/mois, charges %.2f DH/mois, crédit de %.2f DH sur %d mois. "
+                        + "Taux annuel de base %.2f %%, endettement maximal %.2f %%. "
+                        + "Donne : taux_propose (entre le taux de base et le taux de base + 5, plus haut si le risque est fort), "
+                        + "score de risque sur 100 (100 = risque très faible), "
+                        + "decision (ACCORD, REFUS ou ETUDE) et justification (une phrase courte en français). "
+                        + "Réponds uniquement par ce JSON : "
+                        + "{\"taux_propose\": 7.5, \"score\": 85, \"decision\": \"ACCORD\", \"justification\": \"...\"}. "
+                        + "taux_propose vaut null en cas de REFUS.",
                 age, situationPro, revenus, charges, montant, dureeMois, tauxBase, seuilEndettement);
     }
 

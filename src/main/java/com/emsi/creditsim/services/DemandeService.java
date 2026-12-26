@@ -19,19 +19,23 @@ import java.util.List;
 public class DemandeService {
 
     private final DemandeCreditRepository demandeRepository;
-    private final ScoringService scoringService;
+    private final AnalyseDemandeService analyseService;
     private final NotificationService notificationService;
+    private final NotificationClientService notificationClientService;
 
-    public DemandeService(DemandeCreditRepository demandeRepository, ScoringService scoringService,
-                          NotificationService notificationService) {
+    public DemandeService(DemandeCreditRepository demandeRepository, AnalyseDemandeService analyseService,
+                          NotificationService notificationService,
+                          NotificationClientService notificationClientService) {
         this.demandeRepository = demandeRepository;
-        this.scoringService = scoringService;
+        this.analyseService = analyseService;
         this.notificationService = notificationService;
+        this.notificationClientService = notificationClientService;
     }
 
     /**
-     * Enregistre la demande, calcule le score et la décision préliminaire (règles + IA), puis prévient le client.
-     * La demande est toujours mise en statut EN_ETUDE : seul le gestionnaire pourra la valider ou la rejeter.
+     * Enregistre la demande tout de suite (statut EN_ETUDE, analyse en cours) puis lance l'analyse IA en arrière-plan :
+     * le client n'attend pas le modèle. Quand l'analyse se termine, le score est enregistré et le client est notifié.
+     * La demande reste EN_ETUDE : seul le gestionnaire pourra la valider ou la rejeter.
      */
     public DemandeCredit soumettre(Client client, DemandeRequestDTO requete) {
         DemandeCredit demande = new DemandeCredit();
@@ -41,18 +45,13 @@ public class DemandeService {
         demande.setRevenusMensuels(requete.revenusMensuels());
         demande.setChargesMensuelles(requete.chargesMensuelles());
         demande.setSituationPro(requete.situationPro());
-
-        ResultatScoring resultat = scoringService.evaluer(requete.montant(), requete.dureeMois(),
-                requete.revenusMensuels(), requete.chargesMensuelles(), client.getAge(), requete.situationPro());
-        demande.setScoreRisque(resultat.score());
-        demande.setTauxPropose(resultat.tauxPropose());
-        // On force le statut à EN_ETUDE : la décision finale appartient au gestionnaire.
         demande.setStatut(StatutDemande.EN_ETUDE);
-        demande.setMotifDecision(resultat.motif());
+        demande.setAnalyseEnCours(true);
 
         DemandeCredit enregistree = demandeRepository.save(demande);
-        notificationService.demandeRecue(enregistree);
-        return enregistree;
+        analyseService.analyserEnArrierePlan(enregistree.getId());
+        // Avec l'exécution synchrone (tests), l'analyse est déjà terminée : on renvoie la version à jour.
+        return demandeRepository.findById(enregistree.getId()).orElse(enregistree);
     }
 
     @Transactional(readOnly = true)
@@ -96,6 +95,10 @@ public class DemandeService {
 
     private DemandeCredit decider(Long id, Utilisateur gestionnaire, StatutDemande statut, String motif, String commentaire) {
         DemandeCredit demande = trouver(id);
+        if (demande.isAnalyseEnCours()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "L'analyse de l'IA est encore en cours : réessayez dans un instant.");
+        }
         demande.setGestionnaire(gestionnaire);
         demande.setStatut(statut);
         demande.setMotifDecision(motif);
@@ -104,6 +107,7 @@ public class DemandeService {
         }
         DemandeCredit enregistree = demandeRepository.save(demande);
         notificationService.decisionPrise(enregistree);
+        notificationClientService.decisionGestionnaire(enregistree);
         return enregistree;
     }
 }

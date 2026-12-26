@@ -35,7 +35,8 @@ public record DemandeDetailDTO(
         String motifDecision,
         String commentaireInterne,
         String gestionnaireNom,
-        LocalDateTime dateSoumission) {
+        LocalDateTime dateSoumission,
+        boolean analyseEnCours) {
 
     public static DemandeDetailDTO from(DemandeCredit d) {
         Client c = d.getClient();
@@ -48,7 +49,8 @@ public record DemandeDetailDTO(
                 c.getAdresse(), c.getDateNaissance(), c.getAge(),
                 d.getMontant(), d.getDureeMois(), d.getRevenusMensuels(), d.getChargesMensuelles(), d.getSituationPro(),
                 d.getScoreRisque(), couleur(d.getScoreRisque()), d.getTauxPropose(), mensualite,
-                d.getStatut(), d.getMotifDecision(), d.getCommentaireInterne(), gestionnaire, d.getDateSoumission());
+                d.getStatut(), d.getMotifDecision(), d.getCommentaireInterne(), gestionnaire, d.getDateSoumission(),
+                d.isAnalyseEnCours());
     }
 
     /** Vert : bon dossier (score >= 70) ; orange : à examiner (>= 40) ; rouge : risqué. */

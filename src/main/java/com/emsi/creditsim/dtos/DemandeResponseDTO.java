@@ -20,7 +20,8 @@ public record DemandeResponseDTO(
         BigDecimal mensualite,
         StatutDemande statut,
         String motifDecision,
-        LocalDateTime dateSoumission) {
+        LocalDateTime dateSoumission,
+        boolean analyseEnCours) {
 
     public static DemandeResponseDTO from(DemandeCredit d) {
         BigDecimal mensualite = d.getTauxPropose() == null ? null
@@ -28,6 +29,6 @@ public record DemandeResponseDTO(
         return new DemandeResponseDTO(
                 d.getId(), d.getMontant(), d.getDureeMois(), d.getRevenusMensuels(), d.getChargesMensuelles(),
                 d.getSituationPro(), d.getScoreRisque(), d.getTauxPropose(), mensualite,
-                d.getStatut(), d.getMotifDecision(), d.getDateSoumission());
+                d.getStatut(), d.getMotifDecision(), d.getDateSoumission(), d.isAnalyseEnCours());
     }
 }
