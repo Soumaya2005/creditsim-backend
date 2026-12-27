@@ -30,16 +30,16 @@ public class DemandeCredit {
     @JoinColumn(name = "gestionnaire_id")
     private Utilisateur gestionnaire;
 
-    @Column(nullable = false, precision = 12, scale = 2)
+    @Column(nullable = false, precision = 15, scale = 2)
     private BigDecimal montant;
 
     @Column(name = "duree_mois", nullable = false)
     private Integer dureeMois;
 
-    @Column(name = "revenus_mensuels", nullable = false, precision = 12, scale = 2)
+    @Column(name = "revenus_mensuels", nullable = false, precision = 15, scale = 2)
     private BigDecimal revenusMensuels;
 
-    @Column(name = "charges_mensuelles", nullable = false, precision = 12, scale = 2)
+    @Column(name = "charges_mensuelles", nullable = false, precision = 15, scale = 2)
     private BigDecimal chargesMensuelles;
 
     @Column(name = "situation_pro", nullable = false, length = 50)
@@ -49,7 +49,7 @@ public class DemandeCredit {
     @Column(name = "score_risque")
     private Integer scoreRisque;
 
-    @Column(name = "taux_propose", precision = 5, scale = 2)
+    @Column(name = "taux_propose", precision = 15, scale = 2)
     private BigDecimal tauxPropose;
 
     @Enumerated(EnumType.STRING)
