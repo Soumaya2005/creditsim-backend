@@ -53,7 +53,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
         this.modeleAssistant = modeleAssistant;
         SimpleClientHttpRequestFactory fabrique = new SimpleClientHttpRequestFactory();
         fabrique.setConnectTimeout(Duration.ofSeconds(3));
-        fabrique.setReadTimeout(Duration.ofSeconds(Math.max(delaiSecondes, 5)));
+        fabrique.setReadTimeout(Duration.ofSeconds(Math.max(delaiSecondes,240)));
         this.client = RestClient.builder().requestFactory(fabrique).build();
     }
 

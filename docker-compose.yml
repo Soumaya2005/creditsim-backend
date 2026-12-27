@@ -26,8 +26,9 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-creditsim}
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-in-production-0123456789}
       OLLAMA_URL: http://ollama:11434
-      OLLAMA_MODEL: llama3.2:3b
+      OLLAMA_MODEL: qwen2.5:1.5b
       OLLAMA_MODEL_ASSISTANT: qwen2.5:1.5b
+      OLLAMA_TIMEOUT_SECONDS: 300
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -58,6 +59,8 @@ services:
     profiles: ["ia"]
     restart: unless-stopped
     environment:
+      - OLLAMA_LOAD_TIMEOUT=15m
+      - OLLAMA_KEEP_ALIVE=-1
       - OLLAMA_NUM_PARALLEL=1
       - OLLAMA_MAX_LOADED_MODELS=1
       - OLLAMA_KV_CACHE_TYPE=q8_0

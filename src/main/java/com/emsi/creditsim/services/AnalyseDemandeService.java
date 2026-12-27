@@ -14,7 +14,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Analyse d'une demande (règles + IA) exécutée en arrière-plan.
- * Quand elle se termine, le score et la décision préliminaire sont enregistrés et le client est notifié.
+ * La décision finale appartient au gestionnaire : la demande reste EN_ETUDE.
+ * La décision préliminaire (ACCORD ou REFUS) et le taux sont enregistrés dans le motif et le taux proposé.
  */
 @Service
 public class AnalyseDemandeService {
@@ -38,7 +39,6 @@ public class AnalyseDemandeService {
         this.notificationClientService = notificationClientService;
     }
 
-    /** Après un redémarrage, relance les analyses restées en cours pour que aucune demande ne reste bloquée. */
     @EventListener(ApplicationReadyEvent.class)
     public void reprendreAnalysesInterrompues() {
         List<Long> ids = demandeRepository.findByAnalyseEnCoursTrue().stream().map(DemandeCredit::getId).toList();
@@ -50,17 +50,15 @@ public class AnalyseDemandeService {
         fil.start();
     }
 
-    /** Lance l'analyse sans bloquer l'appelant (la demande doit déjà être enregistrée). */
     @Async("analyseExecutor")
     public void analyserEnArrierePlan(Long demandeId) {
         analyser(demandeId);
     }
 
-    /** Calcule le score, enregistre le résultat, puis prévient le client. */
     void analyser(Long demandeId) {
         DemandeCredit demande = demandeRepository.findById(demandeId).orElse(null);
         if (demande == null) {
-            return; // la demande a été supprimée entre-temps
+            return;
         }
         try {
             ResultatScoring resultat = scoringService.evaluer(demande.getMontant(), demande.getDureeMois(),
