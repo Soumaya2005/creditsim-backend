@@ -43,17 +43,17 @@ public class OllamaAnalyseService implements AnalyseIAService {
 
     public OllamaAnalyseService(
             @Value("${ollama.url:http://localhost:11434}") String url,
-            // Scoring : llama3.2:3b (bon compromis qualité / vitesse)
-            @Value("${ollama.model:llama3.2:3b}") String modele,
+            // Scoring : qwen2.5:1.5b (léger, rapide)
+            @Value("${ollama.model:qwen2.5:1.5b}") String modele,
             // Assistant : qwen2.5:1.5b (léger, rapide)
             @Value("${ollama.model.assistant:qwen2.5:1.5b}") String modeleAssistant,
-            @Value("${ollama.timeout-seconds:45}") long delaiSecondes) {
+            @Value("${ollama.timeout-seconds:300}") long delaiSecondes) {
         this.url = url;
         this.modele = modele;
         this.modeleAssistant = modeleAssistant;
         SimpleClientHttpRequestFactory fabrique = new SimpleClientHttpRequestFactory();
         fabrique.setConnectTimeout(Duration.ofSeconds(3));
-        fabrique.setReadTimeout(Duration.ofSeconds(Math.max(delaiSecondes,240)));
+        fabrique.setReadTimeout(Duration.ofSeconds(Math.max(delaiSecondes, 240)));
         this.client = RestClient.builder().requestFactory(fabrique).build();
     }
 
@@ -98,7 +98,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
         }
     }
 
-    // ========== MÉTHODE POUR LE SCORING (utilise modele = llama3:latest) ==========
+    // ========== MÉTHODE POUR LE SCORING (utilise modele = qwen2.5:1.5b) ==========
     @Override
     public Optional<AvisIA> analyser(BigDecimal montant, int dureeMois, BigDecimal revenusMensuels,
                                      BigDecimal chargesMensuelles, int age, String situationPro,
@@ -142,8 +142,6 @@ public class OllamaAnalyseService implements AnalyseIAService {
 
     static String construirePrompt(BigDecimal montant, int dureeMois, BigDecimal revenus, BigDecimal charges,
                                    int age, String situationPro, double tauxBase, double seuilEndettement) {
-        // Prompt court : le code calcule lui-même la mensualité et le taux d'endettement, l'IA n'a donc à donner
-        // que le taux, le score, la décision et une phrase. Moins de texte à lire et à écrire = réponse bien plus rapide.
         return String.format(Locale.US,
                 "Analyste de risque d'une banque marocaine. Dossier : client de %d ans, situation %s, "
                         + "revenus %.2f DH/mois, charges %.2f DH/mois, crédit de %.2f DH sur %d mois. "
