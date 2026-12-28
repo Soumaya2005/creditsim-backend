@@ -89,3 +89,29 @@ jobs:
             docker tag creditsim-backend "ghcr.io/$owner/creditsim-backend:$tag"
             docker push "ghcr.io/$owner/creditsim-backend:$tag"
           done
+          
+  trivy:
+    name: Scan Trivy des images
+    runs-on: ubuntu-latest
+    needs: docker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Construire l'image backend
+        run: docker build -t creditsim-backend:scan .
+
+      - name: Scan Trivy (backend)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: 'creditsim-backend:scan'
+          format: 'sarif'
+          output: 'trivy-backend.sarif'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '0'
+
+      - name: Upload résultat Trivy (backend)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'trivy-backend.sarif'
+          category: 'trivy-backend'
