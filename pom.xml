@@ -67,7 +67,7 @@
 		<dependency>
 			<groupId>com.github.librepdf</groupId>
 			<artifactId>openpdf</artifactId>
-			<version>2.0.3</version>
+			<version>4.0.1</version>
 		</dependency>
 		<!-- Documentation de l'API : Swagger UI sur /swagger-ui.html -->
 		<dependency>
