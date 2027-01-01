@@ -1,0 +1,120 @@
+# Pile CreditSim pour une VM Azure (Ubuntu). À lancer depuis le dossier qui contient les deux dépôts :
+#
+#   ~/creditsim/
+#     .env                    (DB_PASSWORD et JWT_SECRET)
+#     creditsim-backend/      (ce fichier est ici)
+#     creditsim-frontend/
+#
+#   cd ~/creditsim
+#   docker compose --env-file .env -f creditsim-backend/docker-compose.azure.yml up -d --build
+#   docker compose --env-file .env -f creditsim-backend/docker-compose.azure.yml --profile ia --profile monitoring up -d --build
+#
+# Seul le port 80 (Nginx) est publié. La base, le backend et Ollama restent internes au réseau Docker.
+# Grafana n'écoute que sur 127.0.0.1:3000 : on l'ouvre avec un tunnel SSH (voir monitoring/README.md).
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: creditsim
+      POSTGRES_USER: creditsim
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD est obligatoire (fichier .env)}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U creditsim -d creditsim"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: .
+    image: creditsim-backend
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/creditsim
+      DB_USER: creditsim
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD est obligatoire (fichier .env)}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET est obligatoire (fichier .env)}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+      OLLAMA_MODEL_ASSISTANT: ${OLLAMA_MODEL_ASSISTANT:-qwen2.5:1.5b}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-120}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  frontend:
+    build: ../creditsim-frontend
+    image: creditsim-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  ollama:
+    image: ollama/ollama
+    profiles: ["ia"]
+    restart: unless-stopped
+    environment:
+      - OLLAMA_KEEP_ALIVE=30m
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+    volumes:
+      - ollama-data:/root/.ollama
+
+  # --- Monitoring (profil "monitoring") : métriques des conteneurs, stockage et tableau de bord ---
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - cadvisor
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?GRAFANA_PASSWORD est obligatoire pour le monitoring (fichier .env)}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  pgdata:
+  ollama-data:
+  prometheus-data:
+  grafana-data:
