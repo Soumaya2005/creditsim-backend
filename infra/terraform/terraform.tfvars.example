@@ -1,0 +1,6 @@
+# Copiez ce fichier en terraform.tfvars puis modifiez les valeurs.
+ssh_adresse_autorisee = "41.250.10.20/32"   # votre adresse IP publique (recherche "quelle est mon adresse IP")
+cle_ssh_publique      = "~/.ssh/id_rsa.pub"
+taille_vm             = "Standard_B2ms"
+activer_ia            = true
+activer_monitoring    = true

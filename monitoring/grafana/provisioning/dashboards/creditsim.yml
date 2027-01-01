@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: CreditSim
+    folder: CreditSim
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

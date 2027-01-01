@@ -1,0 +1,25 @@
+#cloud-config
+# Exécuté une seule fois au premier démarrage de la VM.
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - git
+  - openssl
+
+runcmd:
+  - systemctl enable --now docker
+  - usermod -aG docker ${utilisateur}
+  - mkdir -p /home/${utilisateur}/creditsim
+  - git clone ${depot_back} /home/${utilisateur}/creditsim/creditsim-backend
+  - git clone ${depot_front} /home/${utilisateur}/creditsim/creditsim-frontend
+  - |
+    cd /home/${utilisateur}/creditsim
+    umask 077
+    {
+      echo "DB_PASSWORD=$(openssl rand -hex 16)"
+      echo "JWT_SECRET=$(openssl rand -hex 32)"
+      echo "GRAFANA_PASSWORD=$(openssl rand -hex 12)"
+    } > .env
+  - chown -R ${utilisateur}:${utilisateur} /home/${utilisateur}/creditsim
+  - cd /home/${utilisateur}/creditsim && docker compose --env-file .env -f creditsim-backend/docker-compose.azure.yml ${profils} up -d --build

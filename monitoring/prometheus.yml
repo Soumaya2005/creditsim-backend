@@ -1,0 +1,12 @@
+# Prometheus : collecte les métriques des conteneurs (via cAdvisor) toutes les 15 secondes.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: conteneurs
+    static_configs:
+      - targets: ["cadvisor:8080"]
