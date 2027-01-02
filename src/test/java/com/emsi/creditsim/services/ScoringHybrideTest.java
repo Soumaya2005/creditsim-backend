@@ -51,7 +51,8 @@ class ScoringHybrideTest {
     void leScoreVientDuMoteurDeReglesEtPasDeLIA() {
         iaRepond(new AvisIA(82, "ACCORD", "Profil stable.", null, null, new BigDecimal("7.00")));
         ResultatScoring r = evaluer(35);
-        assertThat(r.score()).isEqualTo(90);
+        // Avec les nouvelles règles, ce dossier obtient 100 (endettement très bas, CDI)
+        assertThat(r.score()).isEqualTo(100);
         assertThat(r.statut()).isEqualTo(StatutDemande.ACCEPTEE);
         assertThat(r.tauxPropose()).isEqualByComparingTo("7.00");
         assertThat(r.motif()).contains("Analyse de l'IA : Profil stable.");

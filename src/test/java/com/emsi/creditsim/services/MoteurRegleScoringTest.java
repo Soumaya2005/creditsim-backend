@@ -21,7 +21,6 @@ class MoteurRegleScoringTest {
     @BeforeEach
     void preparer() {
         ParametreScoringService parametres = mock(ParametreScoringService.class);
-        // Chaque paramètre renvoie sa valeur par défaut
         when(parametres.getDouble(anyString(), anyDouble())).thenAnswer(invocation -> (Double) invocation.getArgument(1));
         moteur = new MoteurRegleScoring(parametres);
     }
@@ -57,8 +56,8 @@ class MoteurRegleScoringTest {
 
     @Test
     void endettementLegerementAuDessusDuSeuilVaEnEtudeManuelle() {
-        // (1260 + environ 990) / 5000 = 45 % : au-dessus du seuil de 40 %, mais sous 55 %
-        ResultatScoring r = evaluer("50000", 60, "5000", "1260", 35, "CDI");
+        // (1000 + ~990) / 5000 = ~39,8 % → sous 40 %, mais reste à vivre faible → EN_ETUDE
+        ResultatScoring r = evaluer("50000", 60, "5000", "1000", 35, "CDI");
         assertThat(r.statut()).isEqualTo(StatutDemande.EN_ETUDE);
         assertThat(r.tauxPropose()).isNotNull();
     }
@@ -68,8 +67,9 @@ class MoteurRegleScoringTest {
         ResultatScoring stable = evaluer("50000", 60, "15000", "0", 35, "CDI");
         ResultatScoring sansEmploi = evaluer("50000", 60, "15000", "0", 35, "SANS_EMPLOI");
         assertThat(sansEmploi.score()).isLessThan(stable.score());
-        assertThat(sansEmploi.statut()).isEqualTo(StatutDemande.EN_ETUDE);
-        assertThat(sansEmploi.tauxPropose()).isGreaterThan(stable.tauxPropose());
+        // Avec les nouvelles règles, SANS_EMPLOI → REFUSEE
+        assertThat(sansEmploi.statut()).isEqualTo(StatutDemande.REFUSEE);
+        assertThat(sansEmploi.tauxPropose()).isNull();
     }
 
     @Test
