@@ -5,10 +5,10 @@ import com.emsi.creditsim.services.AvisIA;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
@@ -26,7 +26,6 @@ public class OllamaAnalyseService implements AnalyseIAService {
 
     private static final Logger log = LoggerFactory.getLogger(OllamaAnalyseService.class);
 
-    /** Le modèle reste chargé en mémoire entre deux demandes : plus d'attente de chargement à chaque fois. */
     private static final String KEEP_ALIVE = "30m";
 
     private static final Pattern SCORE = Pattern.compile("\"score\"\\s*:\\s*\"?(\\d{1,3})");
@@ -43,9 +42,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
 
     public OllamaAnalyseService(
             @Value("${ollama.url:http://localhost:11434}") String url,
-            // Scoring : qwen2.5:1.5b (léger, rapide)
             @Value("${ollama.model:qwen2.5:1.5b}") String modele,
-            // Assistant : qwen2.5:1.5b (léger, rapide)
             @Value("${ollama.model.assistant:qwen2.5:1.5b}") String modeleAssistant,
             @Value("${ollama.timeout-seconds:300}") long delaiSecondes) {
         this.url = url;
@@ -57,7 +54,6 @@ public class OllamaAnalyseService implements AnalyseIAService {
         this.client = RestClient.builder().requestFactory(fabrique).build();
     }
 
-    /** Charge les modèles en mémoire dès le démarrage, pour que la première demande soit déjà rapide. */
     @EventListener(ApplicationReadyEvent.class)
     public void prechauffer() {
         Thread fil = new Thread(() -> {
@@ -78,7 +74,7 @@ public class OllamaAnalyseService implements AnalyseIAService {
         fil.start();
     }
 
-    // ========== MÉTHODE POUR L'ASSISTANT (utilise modeleAssistant = qwen2.5:1.5b) ==========
+    // ========== ASSISTANT ==========
     public String callOllama(String prompt) {
         try {
             Map<?, ?> reponse = client.post()
@@ -98,13 +94,14 @@ public class OllamaAnalyseService implements AnalyseIAService {
         }
     }
 
-    // ========== MÉTHODE POUR LE SCORING (utilise modele = qwen2.5:1.5b) ==========
+    // ========== SCORING (justification uniquement) ==========
     @Override
     public Optional<AvisIA> analyser(BigDecimal montant, int dureeMois, BigDecimal revenusMensuels,
                                      BigDecimal chargesMensuelles, int age, String situationPro,
-                                     double tauxBase, double seuilEndettement) {
+                                     double tauxBase, double seuilEndettement,
+                                     int scoreMoteur, String decisionMoteur) {
         String prompt = construirePrompt(montant, dureeMois, revenusMensuels, chargesMensuelles, age,
-                situationPro, tauxBase, seuilEndettement);
+                situationPro, tauxBase, seuilEndettement, scoreMoteur, decisionMoteur);
         try {
             return client.post()
                     .uri(url + "/api/generate")
@@ -140,19 +137,24 @@ public class OllamaAnalyseService implements AnalyseIAService {
         return body;
     }
 
+    /**
+     * Le prompt demande à l'IA de JUSTIFIER la décision déjà calculée par le moteur de règles,
+     * sans la contredire. Elle ne recalcule pas le score.
+     */
     static String construirePrompt(BigDecimal montant, int dureeMois, BigDecimal revenus, BigDecimal charges,
-                                   int age, String situationPro, double tauxBase, double seuilEndettement) {
+                                   int age, String situationPro, double tauxBase, double seuilEndettement,
+                                   int scoreMoteur, String decisionMoteur) {
         return String.format(Locale.US,
-                "Analyste de risque d'une banque marocaine. Dossier : client de %d ans, situation %s, "
-                        + "revenus %.2f DH/mois, charges %.2f DH/mois, crédit de %.2f DH sur %d mois. "
-                        + "Taux annuel de base %.2f %%, endettement maximal %.2f %%. "
-                        + "Donne : taux_propose (entre le taux de base et le taux de base + 5, plus haut si le risque est fort), "
-                        + "score de risque sur 100 (100 = risque très faible), "
-                        + "decision (ACCORD, REFUS ou ETUDE) et justification (une phrase courte en français). "
+                "Tu es analyste de risque bancaire. Le moteur de règles a DÉJÀ calculé un score de %d/100 "
+                        + "et une décision préliminaire : %s. "
+                        + "Rédige UNE justification courte (1 à 2 phrases, français) qui explique cette décision "
+                        + "sans jamais la contredire. Ne recalcule pas le score. "
+                        + "Dossier : client de %d ans, situation %s, revenus %.2f DH/mois, charges %.2f DH/mois, "
+                        + "crédit de %.2f DH sur %d mois. Taux de base %.2f %%, seuil d'endettement %.2f %%. "
                         + "Réponds uniquement par ce JSON : "
-                        + "{\"taux_propose\": 7.5, \"score\": 85, \"decision\": \"ACCORD\", \"justification\": \"...\"}. "
-                        + "taux_propose vaut null en cas de REFUS.",
-                age, situationPro, revenus, charges, montant, dureeMois, tauxBase, seuilEndettement);
+                        + "{\"score\": %d, \"decision\": \"%s\", \"justification\": \"...\"}.",
+                scoreMoteur, decisionMoteur, age, situationPro, revenus, charges, montant, dureeMois,
+                tauxBase, seuilEndettement, scoreMoteur, decisionMoteur);
     }
 
     private static BigDecimal nombre(Pattern motif, String texte) {

@@ -64,10 +64,10 @@ class OllamaAnalyseServiceTest {
     @Test
     void lePromptContientLesChiffresDuDossier() {
         String prompt = OllamaAnalyseService.construirePrompt(new BigDecimal("50000"), 60,
-                new BigDecimal("15000"), new BigDecimal("1000"), 35, "CDI", 7.0, 40.0);
+                new BigDecimal("15000"), new BigDecimal("1000"), 35, "CDI", 7.0, 40.0, 85, "ACCORD");
 
         assertThat(prompt).contains("35 ans").contains("CDI").contains("50000.00").contains("60 mois")
-                .contains("7.00").contains("40.00");
+                .contains("7.00").contains("40.00").contains("85").contains("ACCORD");
     }
 
     @Test
@@ -78,7 +78,7 @@ class OllamaAnalyseServiceTest {
     @Test
     void lAnalyseDuScoringEstVideQuandOllamaEstIndisponible() {
         Optional<AvisIA> avis = service.analyser(new BigDecimal("50000"), 60, new BigDecimal("15000"),
-                BigDecimal.ZERO, 35, "CDI", 7.0, 40.0);
+                BigDecimal.ZERO, 35, "CDI", 7.0, 40.0, 85, "ACCORD");
 
         assertThat(avis).isEmpty();
     }

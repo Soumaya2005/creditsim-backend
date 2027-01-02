@@ -9,8 +9,6 @@ import com.emsi.creditsim.services.ScoringService;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.util.Locale;
 import java.util.Optional;
 
 import static com.emsi.creditsim.services.ParametreScoringService.IA_ACTIVEE;
@@ -19,10 +17,9 @@ import static com.emsi.creditsim.services.ParametreScoringService.TAUX_BASE;
 
 /**
  * Scoring hybride :
- *  - le MOTEUR DE RÈGLES calcule le score, la décision et le taux (déterministe et fiable) ;
- *  - l'IA (Ollama) ne sert qu'à rédiger une justification en français, sans recalculer le score.
- *
- * Cela évite que le modèle de langage invente des scores ou des décisions incohérentes.
+ *  - le MOTEUR DE RÈGLES calcule le score, la décision et le taux (déterministe, fiable) ;
+ *  - l'IA (Ollama) rédige uniquement une justification qui EXPLIQUE la décision du moteur,
+ *    sans la contredire ni recalculer le score.
  */
 @Service
 public class ScoringHybride implements ScoringService {
@@ -40,23 +37,21 @@ public class ScoringHybride implements ScoringService {
     @Override
     public ResultatScoring evaluer(BigDecimal montant, int dureeMois, BigDecimal revenusMensuels,
                                    BigDecimal chargesMensuelles, int age, String situationPro) {
-        // 1. Le score et la décision viennent du moteur de règles (fiable)
+        // 1. Score, décision et taux : moteur de règles (déterministe)
         ResultatScoring base = regles.evaluer(montant, dureeMois, revenusMensuels, chargesMensuelles, age, situationPro);
 
-        // Si l'IA est désactivée, on retourne le résultat du moteur de règles
         if (parametres.getDouble(IA_ACTIVEE, 1) < 1) {
             return base;
         }
 
-        // 2. L'IA sert uniquement à rédiger la justification
+        // 2. IA : justification uniquement (on lui passe le score et la décision du moteur)
         double tauxBase = parametres.getDouble(TAUX_BASE, 7.0);
         double seuil = parametres.getDouble(SEUIL_ENDETTEMENT_MAX, 40);
         Optional<AvisIA> avis = ia.analyser(montant, dureeMois, revenusMensuels, chargesMensuelles, age,
-                situationPro, tauxBase, seuil);
+                situationPro, tauxBase, seuil, base.score(), base.statut().name());
 
         String justificationIA = avis.map(AvisIA::justification).orElse("");
 
-        // 3. On garde le score, la décision et le taux du moteur de règles
         int score = base.score();
         StatutDemande statut = base.statut();
         BigDecimal taux = base.tauxPropose();
